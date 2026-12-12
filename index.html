@@ -111,7 +111,16 @@ h3 small{font-weight:500;color:var(--mut);font-size:12px;margin-left:6px;display
 <div id="grid"></div>
 <div id="week" hidden><div class="wkscroll" id="sc"><div class="wkin"><div class="wkh" id="wkh"></div><div id="wk"></div></div></div></div>
 <p class="hint">Drag the top bar to move, pull the bottom edge to resize, tap a block to open its details. Tap an hour label to hide it.</p>
+<p class="hint"><span id="st"></span> <button class="nb" id="so" hidden>Sign out</button></p>
 </div>
+<div class="sheet" id="auth"><div class="pc">
+<h2>Time Blocks</h2>
+<p class="note">Sign in so your blocks save online and stay in sync on every device.</p>
+<label>Email<input id="a-e" type="email" autocomplete="email" inputmode="email"></label>
+<label>Password<input id="a-p" type="password" autocomplete="current-password"></label>
+<p class="note" id="a-m"></p>
+<div class="row"><button class="nb" id="a-up">Create account</button><button class="nb pri" id="a-in">Sign in</button></div>
+</div></div>
 <div class="sheet" id="sheet"><div class="pc">
 <h2 id="sh">Edit block</h2>
 <label>Title<input id="f-t"></label>
@@ -125,6 +134,7 @@ h3 small{font-weight:500;color:var(--mut);font-size:12px;margin-left:6px;display
 <div class="row"><button class="nb" id="del">Delete</button><button class="nb" id="cx">Cancel</button><button class="nb pri" id="save">Save</button></div>
 </div></div>
 <div class="sheet c" id="dt"><div class="pc dc" id="dc"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 const H=64,SH=24,$=id=>document.getElementById(id),grid=$("grid"),pad=n=>String(n).padStart(2,"0");
 const dstr=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
@@ -147,7 +157,9 @@ E(4,"Creative work","Build, create, and solve problems.",840,180,"t","idea","d",
 E(5,"Shutdown","Close the day with clarity.",1020,60,"b","moon","d",0,["What did I complete?","Tomorrow’s focus"]),
 E(6,"Client call","Fixed, so it sits beside Meetings.",600,45,"p","users","",1,[])];
 try{const j=JSON.parse(localStorage.getItem("tb2")||"null");if(j&&j.e){events=j.e;hid=new Set(j.h);uid=j.u}}catch(e){}
-const save=()=>{try{localStorage.setItem("tb2",JSON.stringify({e:events,h:[...hid],u:uid}))}catch(e){}};
+const cache=()=>{try{localStorage.setItem("tb2",JSON.stringify({e:events,h:[...hid],u:uid}))}catch(e){}};
+let rev=0,saveT=0;
+const save=()=>{cache();rev++;clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;push()},500)};
 const hl=h=>((h+11)%12+1)+(h%24<12?" AM":" PM");
 const f=m=>((Math.floor(m/60)+11)%12+1)+":"+pad(m%60),ap=m=>m%1440>=720?"PM":"AM";
 const rng=(a,b)=>ap(a)==ap(b-1)?f(a)+" – "+f(b)+" "+ap(b-1):f(a)+" "+ap(a)+" – "+f(b)+" "+ap(b-1);
@@ -307,6 +319,73 @@ function syncSel(){let a=0;while(a<24&&hid.has(a))a++;let b=24;while(b>0&&hid.ha
 hs.onchange=he.onchange=()=>{const a=+hs.value,b=Math.max(+he.value,a+1);hid=new Set();for(let h=0;h<24;h++)if(h<a||h>=b)hid.add(h);relayout()};
 $("all").onclick=()=>{hid=new Set();relayout()};
 layout();hours(grid);hours(wk);syncSel();setMode(mode);
+
+// ---- online sync (Supabase) ----
+const SB_URL="https://rwjppmxgehtnfugawwbh.supabase.co",SB_KEY="sb_publishable_t9vOuFybBFoP9b_yEV_-Hg_2y1dCKT0";
+let shown=0,sb=null,user=null,live=false,busy=false,dirty=false,pulling=false,syn=new Map(),synH="[]";
+try{if(window.supabase)sb=window.supabase.createClient(SB_URL,SB_KEY)}catch(e){}
+const st=o=>JSON.stringify(o,(k,v)=>v&&typeof v=="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(x=>[x,v[x]])):v);
+const setSt=t=>{$("st").textContent=t};
+const toRow=b=>({title:b.t,note:b.sub||"",date:b.date,start_min:Math.round(b.s),duration_min:Math.round(b.d),color:b.c,icon:b.ic,repeat:b.rec||"",fixed:!!b.fx,items:b.items||[],done:b.done||{}});
+const rowOf=r=>({title:r.title,note:r.note,date:r.date,start_min:r.start_min,duration_min:r.duration_min,color:r.color,icon:r.icon,repeat:r.repeat,fixed:!!r.fixed,items:r.items||[],done:r.done||{}});
+const fromRow=(r,old)=>({id:old?old.id:uid++,sid:r.id,t:r.title,sub:r.note,date:r.date,s:r.start_min,d:r.duration_min,c:r.color,ic:r.icon,rec:r.repeat,fx:r.fixed?1:0,items:r.items||[],done:r.done||{},v:old?old.v+1:1,k:old?old.k:0});
+const hkey=()=>JSON.stringify([...hid].sort((a,b)=>a-b));
+async function push(){
+ if(!sb||!user||!live)return;
+ if(busy){dirty=true;return}
+ busy=true;setSt("Saving…");let ok=true;
+ try{do{dirty=false;
+  const cur=events.slice(),keep=new Set(cur.filter(b=>b.sid).map(b=>b.sid)),del=[...syn.keys()].filter(i=>!keep.has(i));
+  if(del.length){const{error}=await sb.from("events").delete().in("id",del);if(error)throw error;del.forEach(i=>syn.delete(i))}
+  for(const b of cur){const row=toRow(b),js=st(row);
+   if(!b.sid){const{data,error}=await sb.from("events").insert(row).select("id").single();if(error)throw error;b.sid=data.id;syn.set(b.sid,js);cache()}
+   else if(syn.get(b.sid)!==js){const{error}=await sb.from("events").update({...row,updated_at:new Date().toISOString()}).eq("id",b.sid);if(error)throw error;syn.set(b.sid,js)}}
+  const hk=hkey();
+  if(hk!==synH){const{error}=await sb.from("settings").upsert({user_id:user.id,hidden_hours:[...hid]});if(error)throw error;synH=hk}
+ }while(dirty)}catch(e){ok=false;dirty=false}
+ busy=false;
+ if(ok)setSt("Saved");else{setSt("Couldn’t save. Retrying…");setTimeout(push,5000)}
+}
+async function pull(){
+ if(!sb||!user||!live||busy||dirty||saveT||pulling||act)return;
+ if($("sheet").classList.contains("o")||$("dt").classList.contains("o"))return;
+ pulling=true;const r0=rev;
+ try{
+  const[e,s]=await Promise.all([sb.from("events").select("*").order("id"),sb.from("settings").select("hidden_hours").maybeSingle()]);
+  if(e.error)throw e.error;if(s.error)throw s.error;
+  if(r0!==rev||busy||dirty||saveT||act)return;
+  const bySid=new Map(events.filter(b=>b.sid).map(b=>[b.sid,b])),ns=new Map();let changed=events.length!=e.data.length||events.some(b=>!b.sid);
+  const list=e.data.map(r=>{const js=st(rowOf(r)),old=bySid.get(r.id);ns.set(r.id,js);
+   if(old&&syn.get(r.id)===js)return old;changed=true;return fromRow(r,old)});
+  let nh=hid;if(s.data){nh=new Set(s.data.hidden_hours||[]);if(nh.size>=24)nh=new Set()}
+  const hk=JSON.stringify([...nh].sort((a,b)=>a-b));if(s.data&&hk!==hkey())changed=true;
+  syn=ns;synH=s.data?hk:"[]";
+  if(changed||!shown){shown=1;events=list;hid=nh;cache();layout();hours(grid);hours(wk);syncSel();redraw()}
+  setSt("Synced")
+ }catch(err){setSt("Offline. Showing saved copy.")}
+ pulling=false;
+}
+function showAuth(){$("a-m").textContent="";$("auth").classList.add("o");$("so").hidden=true}
+async function enter(){$("auth").classList.remove("o");$("so").hidden=false;live=true;shown=0;setSt("Loading…");await pull()}
+const amsg=t=>{$("a-m").textContent=t};
+$("a-in").onclick=async()=>{const email=$("a-e").value.trim(),password=$("a-p").value;
+ if(!email||!password)return amsg("Enter your email and password.");amsg("Signing in…");
+ const{data,error}=await sb.auth.signInWithPassword({email,password});if(error)return amsg(error.message);user=data.user;await enter()};
+$("a-up").onclick=async()=>{const email=$("a-e").value.trim(),password=$("a-p").value;
+ if(!email||password.length<6)return amsg("Enter your email and a password with at least 6 characters.");amsg("Creating account…");
+ const{data,error}=await sb.auth.signUp({email,password});if(error)return amsg(error.message);
+ if(!data.session)return amsg("Check your email to confirm your account, then tap Sign in.");user=data.user;await enter()};
+$("so").onclick=async()=>{await push();try{await sb.auth.signOut()}catch(e){}
+ live=false;user=null;syn=new Map();synH="[]";events=[];hid=new Set([0,1,2,3,4,5]);try{localStorage.removeItem("tb2")}catch(e){}
+ layout();hours(grid);hours(wk);syncSel();redraw();setSt("");showAuth()};
+async function boot(){
+ if(!sb){setSt("Sign-in unavailable. Saving on this device only.");return}
+ sb.auth.onAuthStateChange(ev=>{if(ev=="SIGNED_OUT"&&live){live=false;user=null;showAuth()}});
+ try{const{data}=await sb.auth.getSession();if(data.session){user=data.session.user;await enter()}else showAuth()}catch(e){showAuth()}
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)pull()});
+setInterval(()=>{if(!document.hidden)pull()},30000);
+boot();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 </script>
 </body>
