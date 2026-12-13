@@ -269,7 +269,7 @@ $("dc").onclick=e=>{const b=dtB,a=e.target.closest("button")?.dataset.a,li=e.tar
 let mode="day",dragAt=0;try{mode=localStorage.getItem("tb2m")||"day"}catch(e){}
 const wk=$("wk"),wkh=$("wkh"),sc=$("sc"),wels={};
 const addD=(ds,n)=>{const d=pd(ds);d.setDate(d.getDate()+n);return dstr(d)};
-const wstart=ds=>{const d=pd(ds);d.setDate(d.getDate()-(d.getDay()+6)%7);return dstr(d)};
+const wstart=ds=>{const d=pd(ds);d.setDate(d.getDate()-d.getDay());return dstr(d)};
 const redraw=()=>mode=="week"?drawWeek():draw(resolve());
 function weekTitle(ds){const w=wstart(ds),a=pd(w),z=pd(addD(w,6)),fm=x=>x.toLocaleDateString(undefined,{month:"short",day:"numeric"});
  $("ttl").textContent=w==wstart(dstr(new Date()))?"This week":"Week of "+fm(a);$("sd").textContent=fm(a)+" to "+fm(z)+", "+z.getFullYear()}
